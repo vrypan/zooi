@@ -23,8 +23,8 @@ test-unit:
 verify:
 	$(ZIG) build verify && ./zig-out/bin/zooi-verify
 
-# Used by the release workflow after deriving the tag from build.zig.zon.
-# It remains available for local checks: make version-check TAG=v0.2.1
+# Check that a release tag matches build.zig.zon before pushing it:
+# make version-check TAG=v0.4.0
 version-check:
 	@tools/check-version.sh $(TAG)
 
