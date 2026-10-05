@@ -483,7 +483,7 @@ pub const Screen = struct {
                 return;
             }
         }
-        const spaces = " " ** 32;
+        const spaces: [32]u8 = @splat(' ');
         var left = run;
         while (left > 0) {
             const n = @min(left, spaces.len);

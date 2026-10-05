@@ -287,8 +287,8 @@ fn rawFrom(saved: posix.termios) posix.termios {
     raw.cflag.PARENB = false;
     raw.cflag.CSIZE = .CS8;
 
-    raw.cc[@intFromEnum(posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(posix.V.TIME)] = 0;
+    raw.cc[@backingInt(posix.V.MIN)] = 1;
+    raw.cc[@backingInt(posix.V.TIME)] = 0;
     return raw;
 }
 

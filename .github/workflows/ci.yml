@@ -25,7 +25,7 @@ jobs:
       # Keep this in sync with build.zig.zon minimum_zig_version.
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
       - run: zig version
       - run: make fmt-check
       # `make test` is the whole suite, PTY tests included. Both runners can
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
       # The `none` ABI cannot link libc at all, so a successful build is proof
       # that no std.c call is reachable on the Linux path. Do not relax these
       # to -musl: that silently starts linking libc if anything adds -lc.

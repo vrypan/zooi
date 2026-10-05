@@ -273,7 +273,7 @@ pub fn spawn(gpa: Allocator, argv: []const []const u8, options: Options) Error!P
     const cargv = try gpa.allocSentinel(?[*:0]const u8, argv.len, null);
     defer gpa.free(cargv);
     for (argv, 0..) |word, i| {
-        owned[i] = try gpa.dupeZ(u8, word);
+        owned[i] = try gpa.dupeSentinel(u8, word, 0);
         cargv[i] = owned[i].ptr;
     }
 

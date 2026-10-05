@@ -31,7 +31,7 @@ component library. See [Non-goals](#non-goals).
 
 ## Requirements
 
-- Zig **0.16.0**
+- Zig **0.17.0**
 - [`zunic`](https://github.com/vrypan/zunic), fetched automatically as a
   pinned Zig package dependency
 - No libc on Linux. Calls use `std.posix` or `std.os.linux` when Zig has no

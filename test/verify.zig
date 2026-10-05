@@ -401,8 +401,8 @@ fn checkInteractiveKey() void {
     raw.lflag.ECHO = false;
     raw.lflag.ICANON = false;
     raw.lflag.ISIG = false;
-    raw.cc[@intFromEnum(posix.V.MIN)] = 0;
-    raw.cc[@intFromEnum(posix.V.TIME)] = 0;
+    raw.cc[@backingInt(posix.V.MIN)] = 0;
+    raw.cc[@backingInt(posix.V.TIME)] = 0;
     posix.tcsetattr(fd, .NOW, raw) catch {
         skip("decode a real keypress", "cannot enter raw mode", .{});
         return;

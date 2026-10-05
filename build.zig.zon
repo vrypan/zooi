@@ -2,11 +2,11 @@
     .name = .zooi,
     .version = "0.3.3",
     .fingerprint = 0xb046bd6de056df73,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .zunic = .{
-            .url = "git+https://github.com/vrypan/zunic?ref=v0.4.0#3565127d3dce26bfd21c002c39e7bc38a46290b8",
-            .hash = "zunic-0.4.0-yeyUTYX85gDuCO0Pohai1nzQtkD2vL_NGXLGLojiwgWm",
+            .url = "git+https://github.com/vrypan/zunic?ref=v0.6.0#deaf0507e58a09a55b665cb268a263d143d81b3a",
+            .hash = "zunic-0.6.0-yeyUTUrSAAEkT3DVzicXLRWNsVJ7-OllC7DtB_8Fu6XE",
         },
     },
     .paths = .{

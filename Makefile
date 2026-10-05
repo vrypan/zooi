@@ -1,5 +1,9 @@
 ZIG ?= zig
 
+# Enumerate consumer sources so formatting never descends into fetched packages.
+FMT_SOURCES := build.zig build.zig.zon src examples/*.zig \
+	examples/minimal/build.zig examples/minimal/build.zig.zon examples/minimal/src test
+
 .DEFAULT_GOAL := build
 .PHONY: build test test-unit verify version-check fmt fmt-check check clean
 
@@ -25,10 +29,10 @@ version-check:
 	@tools/check-version.sh $(TAG)
 
 fmt:
-	$(ZIG) fmt build.zig build.zig.zon src examples test
+	$(ZIG) fmt $(FMT_SOURCES)
 
 fmt-check:
-	$(ZIG) fmt --check build.zig build.zig.zon src examples test
+	$(ZIG) fmt --check $(FMT_SOURCES)
 
 # The gates every change has to pass.
 check: fmt-check test

@@ -13,11 +13,13 @@
 const std = @import("std");
 const unicode = @import("zunic");
 
-/// Columns a codepoint occupies under Zunic's terminal grapheme policy.
+/// Columns a codepoint occupies under zooi's legacy scalar policy.
 /// Controls retain the legacy one-column result; Screen filters them out.
-/// Pictographs and regional indicators use the same two-column policy as text.
+/// Pictographs and regional indicators retain their two-column result.
 pub fn codepointWidth(cp: u21) u2 {
     if (cp < 0x20 or cp == 0x7f) return 1;
+    const grapheme = unicode.cp(cp).grapheme();
+    if (grapheme.extendedPictographic or grapheme.gcb == .regional_indicator) return 2;
     var bytes: [4]u8 = undefined;
     const len = std.unicode.utf8Encode(cp, &bytes) catch return 1;
     return @intCast(unicode.text(bytes[0..len]).width());

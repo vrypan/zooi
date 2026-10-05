@@ -121,8 +121,8 @@ test "an input burst larger than the parser buffer loses no keys" {
 
     // Twenty arrows are 60 bytes. The parser intentionally stays small and
     // inline, so the event loop must split this kernel read into chunks.
-    const burst = "\x1b[B" ** 20;
-    try f.send(burst);
+    const arrows: [20][3]u8 = @splat(.{ 0x1b, '[', 'B' });
+    try f.send(std.mem.asBytes(&arrows));
     for (0..20) |_| {
         try expectEqual(event.Event{ .key = .down }, (try f.ui.nextEvent()).?);
     }
