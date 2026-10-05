@@ -89,7 +89,7 @@ test "the self-pipe is close-on-exec" {
         sys.close(p[1]);
     }
     const flags: i64 = if (sys.via_libc)
-        @intCast(std.c.fcntl(p[0], posix.F.GETFD, @as(c_int, 0)))
+        @intCast(posix.system.fcntl(p[0], posix.F.GETFD, @as(c_int, 0)))
     else
         @bitCast(@as(u64, posix.system.fcntl(p[0], posix.F.GETFD, @as(usize, 0))));
     try expect(flags >= 0 and (flags & 1) == 1);

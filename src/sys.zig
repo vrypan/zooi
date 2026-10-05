@@ -30,7 +30,7 @@ pub const Fd = posix.fd_t;
 
 /// True when std.posix routes through libc. Not the same question as "is this
 /// macOS": a Linux consumer that links libc lands here too.
-pub const via_libc = posix.system == std.c;
+pub const via_libc = builtin.link_libc;
 
 fn ok(rc: anytype) bool {
     return posix.errno(rc) == .SUCCESS;
@@ -111,7 +111,7 @@ pub fn winsize(fd: Fd) error{IoctlFailed}!posix.winsize {
     var ws: posix.winsize = undefined;
     if (via_libc) {
         // The libc prototype is variadic and takes a signed request.
-        if (std.c.ioctl(fd, @as(c_int, @bitCast(@as(u32, posix.T.IOCGWINSZ))), &ws) != 0)
+        if (posix.system.ioctl(fd, @as(c_int, @bitCast(@as(u32, posix.T.IOCGWINSZ))), &ws) != 0)
             return error.IoctlFailed;
     } else {
         // The raw syscall takes the argument as an integer.

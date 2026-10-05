@@ -14,7 +14,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const posix = std.posix;
-const c = std.c;
 const Allocator = std.mem.Allocator;
 
 pub const Fd = posix.fd_t;
@@ -61,7 +60,7 @@ pub const PtyChild = struct {
     gpa: Allocator,
     master: Fd,
     marks_fd: Fd,
-    pid: c.pid_t,
+    pid: posix.pid_t,
     /// The pty's settings before the child touched them, so a test can assert
     /// restoration against what was actually there rather than against a
     /// guess at what a fresh pty looks like.
@@ -76,11 +75,11 @@ pub const PtyChild = struct {
 
     pub fn deinit(self: *PtyChild) void {
         if (self.reaped == null) {
-            _ = c.kill(self.pid, posix.SIG.KILL);
+            posix.kill(self.pid, posix.SIG.KILL) catch {};
             _ = self.reap();
         }
-        _ = c.close(self.master);
-        _ = c.close(self.marks_fd);
+        _ = posix.system.close(self.master);
+        _ = posix.system.close(self.marks_fd);
         self.output.deinit(self.gpa);
         self.marks.deinit(self.gpa);
     }
@@ -88,7 +87,7 @@ pub const PtyChild = struct {
     pub fn send(self: *PtyChild, bytes: []const u8) !void {
         var off: usize = 0;
         while (off < bytes.len) {
-            const n = c.write(self.master, bytes.ptr + off, bytes.len - off);
+            const n = posix.system.write(self.master, bytes.ptr + off, bytes.len - off);
             if (n < 0) {
                 // A signal landing mid-write is not a failed send. Treating it
                 // as one would fail a test for a reason unrelated to zooi.
@@ -105,11 +104,11 @@ pub const PtyChild = struct {
     /// test would pass even with the controlling terminal set up wrongly.
     pub fn resize(self: *PtyChild, rows: u16, cols: u16) !void {
         const ws: posix.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
-        if (c.ioctl(self.master, request(Ioctl.SWINSZ), &ws) != 0) return error.SpawnFailed;
+        if (posix.system.ioctl(self.master, request(Ioctl.SWINSZ), &ws) != 0) return error.SpawnFailed;
     }
 
     pub fn signal(self: *PtyChild, sig: posix.SIG) void {
-        _ = c.kill(self.pid, sig);
+        posix.kill(self.pid, sig) catch {};
     }
 
     /// The terminal settings the child is running under. A pty master and its
@@ -215,7 +214,7 @@ pub const PtyChild = struct {
     /// example fails one test instead of the whole run.
     pub fn wait(self: *PtyChild, timeout_ms: i32) !u8 {
         try self.drain(timeout_ms);
-        if (!(self.output_eof and self.marks_eof)) _ = c.kill(self.pid, posix.SIG.KILL);
+        if (!(self.output_eof and self.marks_eof)) posix.kill(self.pid, posix.SIG.KILL) catch {};
         return self.reap();
     }
 
@@ -223,7 +222,7 @@ pub const PtyChild = struct {
         if (self.reaped) |code| return code;
         var status: c_int = 0;
         while (true) {
-            const r = c.waitpid(self.pid, &status, 0);
+            const r = posix.system.waitpid(self.pid, &status, 0);
             if (r >= 0) break;
             if (posix.errno(r) != .INTR) {
                 self.reaped = 255;
@@ -252,15 +251,15 @@ pub const PtyChild = struct {
 pub fn spawn(gpa: Allocator, argv: []const []const u8, options: Options) Error!PtyChild {
     const pty = try openPty(options.rows, options.cols);
     errdefer {
-        _ = c.close(pty.master);
-        _ = c.close(pty.slave);
+        _ = posix.system.close(pty.master);
+        _ = posix.system.close(pty.slave);
     }
 
     var marks: [2]c_int = undefined;
-    if (c.pipe(&marks) != 0) return error.PtyUnavailable;
+    if (posix.system.pipe(&marks) != 0) return error.PtyUnavailable;
     errdefer {
-        _ = c.close(marks[0]);
-        _ = c.close(marks[1]);
+        _ = posix.system.close(marks[0]);
+        _ = posix.system.close(marks[1]);
     }
 
     // Keep the owning slices rather than recovering their lengths from the C
@@ -277,25 +276,25 @@ pub fn spawn(gpa: Allocator, argv: []const []const u8, options: Options) Error!P
         cargv[i] = owned[i].ptr;
     }
 
-    const pid = c.fork();
+    const pid = posix.system.fork();
     if (pid < 0) return error.SpawnFailed;
     if (pid == 0) {
-        _ = c.close(pty.master);
-        _ = c.close(marks[0]);
-        _ = c.setsid();
-        _ = c.ioctl(pty.slave, request(Ioctl.SCTTY), @as(c_int, 0));
-        _ = c.dup2(pty.slave, 0);
-        _ = c.dup2(pty.slave, 1);
-        _ = c.dup2(marks[1], 2);
-        if (pty.slave > 2) _ = c.close(pty.slave);
-        if (marks[1] > 2) _ = c.close(marks[1]);
+        _ = posix.system.close(pty.master);
+        _ = posix.system.close(marks[0]);
+        _ = posix.system.setsid();
+        _ = posix.system.ioctl(pty.slave, request(Ioctl.SCTTY), @as(c_int, 0));
+        _ = posix.system.dup2(pty.slave, 0);
+        _ = posix.system.dup2(pty.slave, 1);
+        _ = posix.system.dup2(marks[1], 2);
+        if (pty.slave > 2) _ = posix.system.close(pty.slave);
+        if (marks[1] > 2) _ = posix.system.close(marks[1]);
         if (options.markers) _ = setenv("ZOOI_EXAMPLE_MARKERS", "1", 1);
         _ = execv(cargv[0].?, cargv.ptr);
-        c._exit(127);
+        posix.system._exit(127);
     }
 
-    _ = c.close(pty.slave);
-    _ = c.close(marks[1]);
+    _ = posix.system.close(pty.slave);
+    _ = posix.system.close(marks[1]);
     return .{
         .gpa = gpa,
         .master = pty.master,
@@ -311,16 +310,16 @@ fn openPty(rows: u16, cols: u16) Error!Pty {
     const flags: posix.O = .{ .ACCMODE = .RDWR, .NOCTTY = true };
     const master = posix_openpt(@bitCast(@as(u32, @bitCast(flags))));
     if (master < 0) return error.PtyUnavailable;
-    errdefer _ = c.close(master);
+    errdefer _ = posix.system.close(master);
 
     if (grantpt(master) != 0) return error.PtyUnavailable;
     if (unlockpt(master) != 0) return error.PtyUnavailable;
     const name = ptsname(master) orelse return error.PtyUnavailable;
     const slave = posix.openatZ(posix.AT.FDCWD, name, flags, 0) catch return error.PtyUnavailable;
-    errdefer _ = c.close(slave);
+    errdefer _ = posix.system.close(slave);
 
     const ws: posix.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
-    if (c.ioctl(slave, request(Ioctl.SWINSZ), &ws) != 0) return error.PtyUnavailable;
+    if (posix.system.ioctl(slave, request(Ioctl.SWINSZ), &ws) != 0) return error.PtyUnavailable;
     const initial = posix.tcgetattr(slave) catch return error.PtyUnavailable;
     return .{ .master = master, .slave = slave, .initial = initial };
 }

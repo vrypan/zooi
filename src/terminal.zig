@@ -301,9 +301,9 @@ fn onWinch(_: posix.SIG) callconv(.c) void {
     const byte = [_]u8{0};
     if (sys.via_libc) {
         // libc's write sets errno; a handler must leave it as it found it.
-        const saved = std.c._errno().*;
+        const saved = posix.system._errno().*;
         _ = posix.system.write(wake_fd, &byte, 1);
-        std.c._errno().* = saved;
+        posix.system._errno().* = saved;
     } else {
         _ = posix.system.write(wake_fd, &byte, 1);
     }

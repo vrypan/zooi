@@ -36,9 +36,9 @@ fn onWinch(_: posix.SIG) callconv(.c) void {
     if (wake_fd < 0) return;
     const byte = [_]u8{0};
     if (sys.via_libc) {
-        const saved = std.c._errno().*;
+        const saved = posix.system._errno().*;
         _ = posix.system.write(wake_fd, &byte, 1);
-        std.c._errno().* = saved;
+        posix.system._errno().* = saved;
     } else {
         _ = posix.system.write(wake_fd, &byte, 1);
     }
@@ -196,7 +196,7 @@ fn checkPipe() void {
     // differs between the two backends: variadic and signed under libc, a
     // usize-arg syscall without it.
     const fd_flags: i64 = if (sys.via_libc)
-        @intCast(std.c.fcntl(p[0], posix.F.GETFD, @as(c_int, 0)))
+        @intCast(posix.system.fcntl(p[0], posix.F.GETFD, @as(c_int, 0)))
     else
         @bitCast(@as(u64, posix.system.fcntl(p[0], posix.F.GETFD, @as(usize, 0))));
     expect(
