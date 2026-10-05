@@ -19,6 +19,8 @@ order they were added.
 - Add a versioned changelog
 - Remove the GitHub release workflow; publish the library with Git tags and
   keep the local version check
+- Add benchmarks for full frames, unchanged frames, selection changes and
+  Unicode wrapping, reporting timing, output size and wrapping throughput
 
 ## v0.3.3
 

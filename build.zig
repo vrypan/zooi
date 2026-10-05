@@ -41,6 +41,23 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run library tests");
 
+    const benchmark = b.addExecutable(.{
+        .name = "zooi-benchmark",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("bench/benchmark.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    benchmark.root_module.addImport("zooi", zooi_mod);
+    // Compile the harness in CI without enforcing machine-dependent timings.
+    test_step.dependOn(&benchmark.step);
+    const run_benchmark = b.addRunArtifact(benchmark);
+    run_benchmark.addPassthruArgs();
+    run_benchmark.has_side_effects = true;
+    b.step("benchmark", "Measure rendering and Unicode wrapping (use ReleaseFast)")
+        .dependOn(&run_benchmark.step);
+
     // Keep the copyable consumer example compiling against the public module.
     const minimal = b.addExecutable(.{
         .name = "zooi-minimal-check",

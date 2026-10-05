@@ -15,6 +15,7 @@
         "src",
         "examples",
         "test",
+        "bench",
         "README.md",
         "CHANGELOG.md",
         "LICENSE",

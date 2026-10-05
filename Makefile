@@ -1,11 +1,11 @@
 ZIG ?= zig
 
 # Enumerate consumer sources so formatting never descends into fetched packages.
-FMT_SOURCES := build.zig build.zig.zon src examples/*.zig \
+FMT_SOURCES := build.zig build.zig.zon src bench examples/*.zig \
 	examples/minimal/build.zig examples/minimal/build.zig.zon examples/minimal/src test
 
 .DEFAULT_GOAL := build
-.PHONY: build test test-unit verify version-check fmt fmt-check check clean
+.PHONY: build test test-unit benchmark verify version-check fmt fmt-check check clean
 
 build:
 	$(ZIG) build
@@ -18,6 +18,9 @@ test:
 
 test-unit:
 	$(ZIG) build test
+
+benchmark:
+	$(ZIG) build benchmark -Doptimize=ReleaseFast
 
 # Standalone runtime check, for pasting back from an unusual terminal.
 verify:

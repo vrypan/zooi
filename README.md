@@ -540,6 +540,40 @@ the one rule it follows — every wait is for a marker the program emits, never
 for a duration. A terminal suite built on sleeps is one everybody learns to
 ignore.
 
+## Benchmarks
+
+Run the benchmarks with optimizations enabled:
+
+```sh
+make benchmark
+# Or:
+zig build benchmark -Doptimize=ReleaseFast
+```
+
+For a quick check of every workload:
+
+```sh
+zig build benchmark -Doptimize=ReleaseFast -- --smoke
+```
+
+The harness in [`bench/benchmark.zig`](bench/benchmark.zig) reports median and
+minimum time across seven samples after warming its buffers. Rendering cases
+draw complete logical frames at 80×24 and 200×60: all ASCII cells changing,
+all wide Unicode cells changing, unchanged content, and a selection moving
+between two rows. Results include emitted bytes per frame. Timings include
+frame construction, retained diffing and writes to `/dev/null`; they exclude
+terminal-emulator work and initial allocation.
+
+Wrapping cases process approximately 16 KiB of ASCII, CJK, and emoji with
+combining marks in both cell and word modes at 80 columns. They report time
+per input, input throughput in MiB/s, and fragments per input as `lines/input`.
+Checksums keep the wrapping work observable to the optimizer, and the harness
+checks fragment bounds and consistent results outside the timed loops.
+
+Compare runs on the same machine, Zig version and optimization mode. Smoke
+runs use fewer iterations and three samples; use full runs for comparisons.
+CI runs the smoke workloads without imposing timing thresholds.
+
 ## Platform support
 
 | Platform | Status | libc |

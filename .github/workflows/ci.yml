@@ -31,6 +31,8 @@ jobs:
       # `make test` is the whole suite, PTY tests included. Both runners can
       # allocate a pty; where one cannot, those tests skip rather than fail.
       - run: make test
+      # Exercise the harness without thresholds for machine-dependent timings.
+      - run: zig build benchmark -Doptimize=ReleaseFast -- --smoke
       - run: make verify
 
   portability:
