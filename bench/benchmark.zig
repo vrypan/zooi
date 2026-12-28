@@ -116,6 +116,248 @@ const Wrap = struct {
     }
 };
 
+const TuiListKind = enum { scroll_burst, resize };
+
+/// Realistic sparse TUI list screen (header, styled rows with mixed ANSI/RGB
+/// colors, `fillToEndOfLine` selection highlight, and footer). `scroll_burst`
+/// simulates a 64-event `Viewport` burst coalesced into one retained frame;
+/// `resize` alternates terminal width each frame to measure full repaints.
+const TuiList = struct {
+    screen: zooi.Screen,
+    base_size: zooi.Size,
+    kind: TuiListKind,
+    items: []const []const u8,
+    viewport: zooi.Viewport = .{},
+    sequence: usize = 0,
+
+    const header_style: zooi.Style = .{ .bold = true, .fg = .{ .ansi = 6 } };
+    const selected_style: zooi.Style = .{ .reverse = true, .bold = true };
+    const badge_ok: zooi.Style = .{ .fg = .{ .ansi = 2 } };
+    const badge_err: zooi.Style = .{ .fg = .{ .rgb = .{ .r = 235, .g = 90, .b = 80 } }, .bold = true };
+    const footer_style: zooi.Style = .{ .dim = true };
+
+    fn run(self: *TuiList) !Counts {
+        switch (self.kind) {
+            .scroll_burst => {
+                const visible: usize = self.base_size.rows -| 2;
+                // Coalesce a 64-event navigation burst before rendering once.
+                const step: isize = if ((self.sequence / 16) % 2 == 0) 1 else -1;
+                for (0..64) |_| self.viewport.move(step, self.items.len, visible);
+            },
+            .resize => {
+                const narrow = (self.sequence % 2) == 1;
+                self.screen.size = .{
+                    .rows = self.base_size.rows,
+                    .cols = if (narrow) self.base_size.cols -| 8 else self.base_size.cols,
+                };
+            },
+        }
+        self.screen.begin();
+        const rows = self.screen.size.rows;
+        const body_rows: usize = rows -| 2;
+
+        self.screen.move(0, 0);
+        self.screen.writeStyled(" zooi-journal  1000 entries", header_style);
+        self.screen.fillToEndOfLine(header_style);
+
+        const range = self.viewport.visibleRange(self.items.len, body_rows);
+        for (range.start..range.end, 0..) |idx, offset| {
+            const row: u16 = @intCast(offset + 1);
+            self.screen.move(row, 0);
+            if (idx == self.viewport.cursor) {
+                self.screen.writeStyled("> ", selected_style);
+                self.screen.writeStyled(self.items[idx], selected_style);
+                self.screen.fillToEndOfLine(selected_style);
+            } else {
+                self.screen.write("  ");
+                self.screen.writeStyled(if (idx % 7 == 0) "ERR " else "OK  ", if (idx % 7 == 0) badge_err else badge_ok);
+                self.screen.writeStyled(self.items[idx], .{});
+            }
+        }
+
+        if (rows >= 2) {
+            self.screen.move(rows - 1, 0);
+            self.screen.writeStyled(" j/k move  PgUp/PgDn page  Enter inspect  q quit", footer_style);
+        }
+
+        try self.screen.present();
+        self.sequence +%= 1;
+        const frame = self.screen.frame();
+        return .{ .bytes = frame.len, .checksum = frame.len +% self.viewport.cursor };
+    }
+};
+
+const WrappedListKind = enum { scroll, resize };
+
+/// End-to-end variable-height wrapped list: 500 mixed ASCII/CJK/emoji items,
+/// `wrap.iterator` (.word), `RowIndex`, `VariableViewport`, and `Screen`.
+/// `scroll` reuses cached fragments and `RowIndex` across cursor moves;
+/// `resize` re-wraps every item and rebuilds `RowIndex` on width changes.
+const WrappedList = struct {
+    gpa: std.mem.Allocator,
+    screen: zooi.Screen,
+    base_size: zooi.Size,
+    kind: WrappedListKind,
+    items: []const []const u8,
+    fragments: std.ArrayList(zooi.wrap.Fragment) = .empty,
+    heights: []usize,
+    offsets: []usize,
+    index: zooi.RowIndex = undefined,
+    viewport: zooi.VariableViewport = .{},
+    sequence: usize = 0,
+
+    const header_style: zooi.Style = .{ .bold = true, .fg = .{ .ansi = 4 } };
+    const selected_style: zooi.Style = .{ .reverse = true };
+    const footer_style: zooi.Style = .{ .dim = true };
+
+    fn init(
+        gpa: std.mem.Allocator,
+        fd: std.posix.fd_t,
+        size: zooi.Size,
+        kind: WrappedListKind,
+        items: []const []const u8,
+    ) !WrappedList {
+        const heights = try gpa.alloc(usize, items.len);
+        errdefer gpa.free(heights);
+        const offsets = try gpa.alloc(usize, items.len + 1);
+        errdefer gpa.free(offsets);
+        var self: WrappedList = .{
+            .gpa = gpa,
+            .screen = zooi.Screen.init(gpa, fd, size),
+            .base_size = size,
+            .kind = kind,
+            .items = items,
+            .heights = heights,
+            .offsets = offsets,
+        };
+        try self.relayout(size.cols -| 2);
+        return self;
+    }
+
+    fn deinit(self: *WrappedList) void {
+        self.screen.deinit();
+        self.fragments.deinit(self.gpa);
+        self.gpa.free(self.heights);
+        self.gpa.free(self.offsets);
+    }
+
+    fn relayout(self: *WrappedList, content_cols: usize) !void {
+        const cols = @max(content_cols, 1);
+        self.fragments.clearRetainingCapacity();
+        for (self.items, 0..) |item, i| {
+            var it = try zooi.wrap.iterator(item, cols, .word);
+            var count: usize = 0;
+            while (it.next()) |fragment| {
+                try self.fragments.append(self.gpa, fragment);
+                count += 1;
+            }
+            self.heights[i] = count;
+        }
+        self.index = try zooi.RowIndex.build(self.heights, self.offsets);
+    }
+
+    fn run(self: *WrappedList) !Counts {
+        const rows = self.base_size.rows;
+        const body_rows: usize = rows -| 2;
+
+        switch (self.kind) {
+            .scroll => {
+                const step: isize = if ((self.sequence / 64) % 2 == 0) 1 else -1;
+                self.viewport.moveRows(step, self.index, body_rows);
+            },
+            .resize => {
+                const narrow = (self.sequence % 2) == 1;
+                const new_cols = if (narrow) self.base_size.cols -| 8 else self.base_size.cols;
+                self.screen.size = .{ .rows = rows, .cols = new_cols };
+                try self.relayout(new_cols -| 2);
+                self.viewport.normalize(self.index, body_rows);
+            },
+        }
+
+        self.screen.begin();
+        self.screen.move(0, 0);
+        self.screen.writeStyled(" wrapped-list  500 mixed entries", header_style);
+        self.screen.fillToEndOfLine(header_style);
+
+        var visible = self.viewport.visibleItems(self.index, body_rows);
+        while (visible.next()) |vis| {
+            const item_rows = self.index.itemRows(vis.item).?;
+            const item_text = self.items[vis.item];
+            for (0..vis.row_count) |r| {
+                const row_in_item = vis.first_row + r;
+                const frag = self.fragments.items[item_rows.start + row_in_item];
+                const screen_row: u16 = @intCast(vis.screen_row + r + 1);
+                const focused = vis.item == self.viewport.cursor and row_in_item == self.viewport.row_in_item;
+                self.screen.move(screen_row, 0);
+                if (focused) {
+                    self.screen.writeStyled("> ", selected_style);
+                    if (frag.kind == .replacement) {
+                        self.screen.writeStyled("?", selected_style);
+                    } else {
+                        self.screen.writeStyled(item_text[frag.start..frag.end], selected_style);
+                    }
+                    self.screen.fillToEndOfLine(selected_style);
+                } else {
+                    self.screen.write(if (row_in_item == 0) "- " else "  ");
+                    if (frag.kind == .replacement) {
+                        self.screen.writeStyled("?", .{});
+                    } else {
+                        self.screen.writeStyled(item_text[frag.start..frag.end], .{});
+                    }
+                }
+            }
+        }
+
+        if (rows >= 2) {
+            self.screen.move(rows - 1, 0);
+            self.screen.writeStyled(" ↑↓ row  PgUp/PgDn page  q quit", footer_style);
+        }
+
+        try self.screen.present();
+        self.sequence +%= 1;
+        const frame = self.screen.frame();
+        return .{
+            .bytes = frame.len,
+            .lines = self.index.totalRows(),
+            .checksum = frame.len +% self.viewport.cursor +% self.viewport.row_in_item,
+        };
+    }
+};
+
+fn buildListItems(gpa: std.mem.Allocator, count: usize) ![][]u8 {
+    const templates = [_][]const u8{
+        "12:04:01 git status --short --branch (clean working tree)",
+        "12:04:02 zig build test -Doptimize=ReleaseSafe --summary all",
+        "12:04:03 GET /api/v1/sessions/9f82a1 200 OK 4.2ms (cache hit)",
+        "12:04:04 WARN retry worker-3 timeout connecting to replica-02",
+        "12:04:05 cafe\u{301} sync 日本語のログ出力 completed in 11ms 👩‍💻",
+        "12:04:06 deploy release v0.4.0 -> production cluster eu-central-1",
+        "12:04:07 ERR disk usage 91% on /var/lib/journal/segments",
+    };
+    const items = try gpa.alloc([]u8, count);
+    for (0..count) |i| {
+        const tmpl = templates[i % templates.len];
+        items[i] = try std.fmt.allocPrint(gpa, "#{d:0>4} {s}", .{ i, tmpl });
+    }
+    return items;
+}
+
+fn buildWrappedItems(gpa: std.mem.Allocator, count: usize) ![][]u8 {
+    const templates = [_][]const u8{
+        "2026-10-05T12:04:01Z INFO scheduler: dispatched batch of 48 pending jobs across 6 worker lanes without exceeding the configured latency budget",
+        "2026-10-05T12:04:02Z WARN storage: compaction of segment 000492 took 142ms because concurrent readers held snapshots on three older manifests",
+        "2026-10-05T12:04:03Z INFO i18n: 中文测试 日本語の文章 한국어 텍스트 mixed with ASCII identifiers and cafe\u{301} 👩‍💻 🇬🇷 status flags",
+        "2026-10-05T12:04:04Z ERR transport: connection reset by peer while streaming frame delta to terminal session; retrying with clean full repaint",
+        "2026-10-05T12:04:05Z INFO audit: verified 128 signed commits and checked dependency hashes against build.zig.zon without errors",
+    };
+    const items = try gpa.alloc([]u8, count);
+    for (0..count) |i| {
+        const tmpl = templates[i % templates.len];
+        items[i] = try std.fmt.allocPrint(gpa, "[{d:0>3}] {s}", .{ i, tmpl });
+    }
+    return items;
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.arena.allocator();
@@ -135,6 +377,8 @@ pub fn main(init: std.process.Init) !void {
     const sample_count: usize = if (smoke) 3 else samples;
     const frame_iterations: usize = if (smoke) 10 else 1000;
     const wrap_iterations: usize = if (smoke) 2 else 100;
+    const app_iterations: usize = if (smoke) 5 else 200;
+    const relayout_iterations: usize = if (smoke) 2 else 20;
     var output_buffer: [4096]u8 = undefined;
     var writer = std.Io.File.stdout().writer(io, &output_buffer);
     const output = &writer.interface;
@@ -197,6 +441,45 @@ pub fn main(init: std.process.Init) !void {
             const mib_per_second = @as(f64, @floatFromInt(text.len)) * 1e9 / result.median_ns / (1024 * 1024);
             try output.print("{s: <25} {d: >11} {d: >18.3} {d: >15.3} {d: >8.1} {d: >14}\n", .{
                 name, text.len, result.median_ns / 1000, result.min_ns / 1000, mib_per_second, reference.lines,
+            });
+        }
+    }
+
+    try output.print("\nApplication workloads: warmed buffers, output=/dev/null\n", .{});
+    try output.writeAll("case                    rows x cols    median us/op    min us/op    bytes/op\n");
+    const list_items = try buildListItems(gpa, 1000);
+    const wrapped_items = try buildWrappedItems(gpa, 500);
+    for ([_]zooi.Size{ .{ .rows = 24, .cols = 80 }, .{ .rows = 60, .cols = 200 } }) |size| {
+        for ([_]struct { name: []const u8, kind: TuiListKind }{
+            .{ .name = "tui_list_scroll_64", .kind = .scroll_burst },
+            .{ .name = "tui_list_resize", .kind = .resize },
+        }) |spec| {
+            var workload: TuiList = .{
+                .screen = zooi.Screen.init(gpa, sink.handle, size),
+                .base_size = size,
+                .kind = spec.kind,
+                .items = list_items,
+            };
+            defer workload.screen.deinit();
+            const result = try measure(io, app_iterations, sample_count, &workload);
+            const bytes = @as(f64, @floatFromInt(result.counts.bytes)) /
+                @as(f64, @floatFromInt(app_iterations * sample_count));
+            try output.print("{s: <23} {d: >3} x {d: <4} {d: >14.3} {d: >12.3} {d: >11.1}\n", .{
+                spec.name, size.rows, size.cols, result.median_ns / 1000, result.min_ns / 1000, bytes,
+            });
+        }
+
+        for ([_]struct { name: []const u8, kind: WrappedListKind, iters: usize }{
+            .{ .name = "wrapped_list_scroll", .kind = .scroll, .iters = app_iterations },
+            .{ .name = "wrapped_list_resize", .kind = .resize, .iters = relayout_iterations },
+        }) |spec| {
+            var workload = try WrappedList.init(gpa, sink.handle, size, spec.kind, wrapped_items);
+            defer workload.deinit();
+            const result = try measure(io, spec.iters, sample_count, &workload);
+            const bytes = @as(f64, @floatFromInt(result.counts.bytes)) /
+                @as(f64, @floatFromInt(spec.iters * sample_count));
+            try output.print("{s: <23} {d: >3} x {d: <4} {d: >14.3} {d: >12.3} {d: >11.1}\n", .{
+                spec.name, size.rows, size.cols, result.median_ns / 1000, result.min_ns / 1000, bytes,
             });
         }
     }
