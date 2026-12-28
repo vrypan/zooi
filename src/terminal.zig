@@ -51,7 +51,10 @@ const clear_all = "\x1b[2J\x1b[H";
 
 /// Process-global so `restore()` can work from a panic or signal handler,
 /// where there is no `Terminal` in hand. Only one `Ui` is expected at a time.
-var global: ?Saved = null;
+/// `global_active` gates reads with acquire/release ordering so a signal
+/// handler never observes a partially written `Saved` value.
+var global_saved: Saved = undefined;
+var global_active: std.atomic.Value(bool) = .init(false);
 
 const Saved = struct {
     in_fd: Fd,
@@ -69,7 +72,8 @@ const Saved = struct {
 /// zooi does not install panic or signal handlers itself: choosing a
 /// process-wide signal policy is not a library's decision to make.
 pub fn restore() void {
-    const s = global orelse return;
+    if (!global_active.load(.acquire)) return;
+    const s = global_saved;
     if (s.alt) {
         if (s.sync)
             sys.writeAll(s.out_fd, end_sync ++ show_cursor ++ leave_alt ++ reset_sgr) catch {}
@@ -107,8 +111,8 @@ pub const Terminal = struct {
     prev_wake_fd: Fd = -1,
 
     pub fn init(options: Options) Error!Terminal {
-        const prev_global = global;
-        const prev_wake_fd = wake_fd;
+        const prev_global: ?Saved = if (global_active.load(.acquire)) global_saved else null;
+        const prev_wake_fd = wake_fd.load(.acquire);
 
         const acquired = try acquire(options.tty);
         errdefer if (acquired.owned) |fd| sys.close(fd);
@@ -130,7 +134,7 @@ pub const Terminal = struct {
         }
 
         var prev: posix.Sigaction = undefined;
-        wake_fd = wake[1];
+        wake_fd.store(wake[1], .release);
         posix.sigaction(posix.SIG.WINCH, &.{
             .handler = .{ .handler = onWinch },
             .mask = posix.sigemptyset(),
@@ -139,8 +143,8 @@ pub const Terminal = struct {
             .flags = posix.SA.RESTART,
         }, &prev);
         errdefer {
-            wake_fd = prev_wake_fd;
             posix.sigaction(posix.SIG.WINCH, &prev, null);
+            wake_fd.store(prev_wake_fd, .release);
         }
 
         if (options.alternate_screen) {
@@ -150,13 +154,15 @@ pub const Terminal = struct {
             sys.writeAll(out, hide_cursor) catch return error.TerminalSetupFailed;
         }
 
-        global = .{
+        global_active.store(false, .release);
+        global_saved = .{
             .in_fd = fd,
             .out_fd = out,
             .term = saved,
             .alt = options.alternate_screen,
             .sync = options.synchronized_output,
         };
+        global_active.store(true, .release);
 
         return .{
             .in_fd = fd,
@@ -188,12 +194,16 @@ pub const Terminal = struct {
         }
         posix.tcsetattr(self.in_fd, .DRAIN, self.saved) catch {};
 
-        wake_fd = self.prev_wake_fd;
         posix.sigaction(posix.SIG.WINCH, &self.prev_winch, null);
+        wake_fd.store(self.prev_wake_fd, .release);
         sys.close(self.wake[0]);
         sys.close(self.wake[1]);
 
-        global = self.prev_global;
+        global_active.store(false, .release);
+        if (self.prev_global) |prev| {
+            global_saved = prev;
+            global_active.store(true, .release);
+        }
         if (self.owned) |fd| sys.close(fd);
     }
 
@@ -292,19 +302,20 @@ fn rawFrom(saved: posix.termios) posix.termios {
     return raw;
 }
 
-var wake_fd: Fd = -1;
+var wake_fd: std.atomic.Value(Fd) = .init(-1);
 
 /// Does one thing: wakes the loop. No ioctl, no allocation, no rendering —
 /// the loop reads the new size itself once it is awake.
 fn onWinch(_: posix.SIG) callconv(.c) void {
-    if (wake_fd < 0) return;
+    const fd = wake_fd.load(.acquire);
+    if (fd < 0) return;
     const byte = [_]u8{0};
     if (sys.via_libc) {
         // libc's write sets errno; a handler must leave it as it found it.
         const saved = posix.system._errno().*;
-        _ = posix.system.write(wake_fd, &byte, 1);
+        _ = posix.system.write(fd, &byte, 1);
         posix.system._errno().* = saved;
     } else {
-        _ = posix.system.write(wake_fd, &byte, 1);
+        _ = posix.system.write(fd, &byte, 1);
     }
 }
