@@ -6,6 +6,30 @@ order they were added.
 
 ## Unreleased
 
+## v0.4.1
+
+- Fix word wrapping rollback when a word crosses the exact column width and
+  avoid emitting a phantom empty row for trailing zero-width bytes
+- Filter C1 control characters (`U+0080`–`U+009F`) in `Screen`
+- Close pipe descriptors on `fcntl` failure in the Darwin `selfPipe` fallback
+- Use atomic access and safer teardown order for signal-handler globals in
+  `Terminal`
+- Align `Parser.timeout()` with `awaitingEscape()` on leading dropped bytes
+- Prefer an inherited terminal in `zooi-verify`'s interactive key check on
+  macOS and update stale doc comments
+- Pack `Screen` cells to 16 bytes with inline UTF-8 storage for clusters up to
+  4 bytes, reducing grid memory by 60% and eliminating arena writes for common
+  cells
+- Combine SGR parameters, omit redundant default color resets, shorten
+  column-0 cursor positioning, and remove `std.fmt` from hot ANSI emission
+- Skip no-op `Screen.present()` writes when neither cells nor cursor state
+  changed (`screen.frame()` is empty on unchanged frames)
+- Pre-size the output buffer and track per-row dirty bounds in `Screen`
+- Upgrade zunic to 0.6.1 and delegate `.word` wrapping in `wrap.zig` to
+  `zunic`'s `Text.wrap()`
+- Add higher-level TUI list and wrapped-list benchmarks and record benchmark
+  history since `v0.3.0` in `bench/RESULTS.md`
+
 ## v0.4.0
 
 - **Breaking:** require Zig 0.17.0; update the library, examples, tests and
