@@ -30,7 +30,6 @@ const input = internal.input;
 const Fd = sys.Fd;
 
 var wake_fd: Fd = -1;
-var winch_count: u32 = 0;
 
 fn onWinch(_: posix.SIG) callconv(.c) void {
     if (wake_fd < 0) return;
@@ -384,13 +383,25 @@ fn checkTerminal() void {
     }
 }
 
-/// Optional: decodes one real keypress. Skipped unless stdin is a terminal.
+/// Optional: decodes one real keypress. Skipped unless a pollable terminal is
+/// available. Prefers an inherited tty because macOS poll() returns POLLNVAL
+/// on a freshly opened /dev/tty.
 fn checkInteractiveKey() void {
-    const fd = sys.openTty() catch {
-        skip("decode a real keypress", "no terminal", .{});
-        return;
+    var owned: ?Fd = null;
+    defer if (owned) |f| sys.close(f);
+
+    const fd: Fd = if (sys.isTty(0))
+        0
+    else if (sys.isTty(2))
+        2
+    else blk: {
+        const opened = sys.openTty() catch {
+            skip("decode a real keypress", "no terminal", .{});
+            return;
+        };
+        owned = opened;
+        break :blk opened;
     };
-    defer sys.close(fd);
 
     const saved = posix.tcgetattr(fd) catch {
         skip("decode a real keypress", "no termios", .{});
@@ -414,7 +425,7 @@ fn checkInteractiveKey() void {
 
     var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }};
     const n = posix.poll(&fds, 8000) catch 0;
-    if (n == 0) {
+    if (n == 0 or (fds[0].revents & posix.POLL.IN) == 0) {
         emit("\r\n", .{});
         skip("decode a real keypress", "no key pressed", .{});
         return;
