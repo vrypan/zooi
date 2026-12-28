@@ -39,7 +39,7 @@ test "begin prepares a retained frame without painting cells" {
     s.begin();
     s.move(3, 7);
     s.write("hello");
-    try expectEqualStrings(preamble, s.frame());
+    try expectEqualStrings("", s.frame());
 }
 
 test "present wraps output in synchronized-update mode" {
@@ -58,8 +58,9 @@ test "synchronized output can be disabled" {
     s.setSynchronizedOutput(false);
     s.begin();
     s.write("frame");
-    try expectEqualStrings(draw_preamble, s.frame());
+    try expectEqualStrings("", s.frame());
     try s.present();
+    try expect(std.mem.startsWith(u8, s.frame(), draw_preamble));
     try expect(std.mem.indexOf(u8, s.frame(), "?2026") == null);
 }
 
@@ -94,6 +95,36 @@ test "an identical second frame emits no cell updates" {
 
     s.begin();
     s.move(1, 4);
+    s.write("same");
+    try s.present();
+    try expectEqualStrings("", s.frame());
+}
+
+test "cursor changes emit output even when cells are unchanged" {
+    var s = testScreen(3, 20);
+    defer s.deinit();
+
+    s.begin();
+    s.write("same");
+    s.showCursor(0, 1);
+    try s.present();
+
+    // Identical cells and identical cursor -> no-op.
+    s.begin();
+    s.write("same");
+    s.showCursor(0, 1);
+    try s.present();
+    try expectEqualStrings("", s.frame());
+
+    // Moving the cursor emits an update.
+    s.begin();
+    s.write("same");
+    s.showCursor(0, 2);
+    try s.present();
+    try expect(std.mem.endsWith(u8, s.frame(), "\x1b[1;3H\x1b[?25h" ++ end_sync));
+
+    // Hiding the cursor emits an update.
+    s.begin();
     s.write("same");
     try s.present();
     try expectEqualStrings(preamble ++ end_sync, s.frame());
@@ -240,7 +271,7 @@ test "combining marks are retained with their base cell" {
     s.begin();
     s.write("cafe\u{301}");
     try s.present();
-    try expectEqualStrings(preamble ++ end_sync, s.frame());
+    try expectEqualStrings("", s.frame());
 }
 
 test "a complete emoji cluster occupies one two-column cell" {
@@ -355,7 +386,7 @@ test "an identical filled frame emits no cell updates" {
         s.fillToEndOfLine(.{ .reverse = true });
         try s.present();
     }
-    try expectEqualStrings(preamble ++ end_sync, s.frame());
+    try expectEqualStrings("", s.frame());
 }
 
 test "clearToEndOfLine restores a styled fill to true blanks" {

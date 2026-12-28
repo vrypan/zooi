@@ -211,6 +211,7 @@ pub const Screen = struct {
     front_text: std.ArrayList(u8) = .empty,
     back_text: std.ArrayList(u8) = .empty,
     front_size: Size = .{ .rows = 0, .cols = 0 },
+    front_cursor: ?Cursor = null,
     front_valid: bool = false,
     synchronized_output: bool = true,
     repeat_sequences: bool = false,
@@ -269,12 +270,6 @@ pub const Screen = struct {
             return;
         };
         @memset(self.back.items, Cell.blank);
-
-        // This small preamble is emitted even for an unchanged frame. It
-        // gives every diff a known style and cursor state without retaining
-        // terminal-global state that another writer could invalidate.
-        if (self.synchronized_output) self.raw(begin_sync);
-        self.raw("\x1b[0m\x1b[H\x1b[?25l");
     }
 
     /// Move the logical cursor. No terminal bytes are emitted until present.
@@ -339,35 +334,46 @@ pub const Screen = struct {
             // The previous cell coordinates no longer describe the terminal.
             // Resizes are rare, and a one-time clear is both smaller and more
             // reliable than trying to translate the old grid.
+            self.beginOutput();
             self.raw("\x1b[2J");
         }
 
         var row: u16 = 0;
         while (row < self.frame_size.rows) : (row += 1) self.emitChangedRow(row, same_size);
 
-        if (self.cursor) |c| {
-            if (c.row < self.frame_size.rows and c.col < self.frame_size.cols) {
+        const effective_cursor: ?Cursor = if (self.cursor) |c|
+            if (c.row < self.frame_size.rows and c.col < self.frame_size.cols) c else null
+        else
+            null;
+        const cursor_changed = !same_size or !std.meta.eql(effective_cursor, self.front_cursor);
+
+        if (self.buf.items.len > 0 or cursor_changed) {
+            self.beginOutput();
+            if (effective_cursor) |c| {
                 self.emitCup(c.row, c.col);
                 self.raw("\x1b[?25h");
             }
+            if (self.synchronized_output) self.raw(end_sync);
         }
-        if (self.synchronized_output) self.raw(end_sync);
         if (self.err) |e| return e;
 
-        sys.writeAll(self.fd, self.buf.items) catch {
-            // Part of the frame may already be on screen, so the front grid no
-            // longer describes the terminal and cannot be diffed against.
-            // Dropping it costs one full repaint; keeping it would corrupt
-            // every later frame with no way back.
-            self.front_valid = false;
-            return error.WriteFailed;
-        };
+        if (self.buf.items.len > 0) {
+            sys.writeAll(self.fd, self.buf.items) catch {
+                // Part of the frame may already be on screen, so the front grid no
+                // longer describes the terminal and cannot be diffed against.
+                // Dropping it costs one full repaint; keeping it would corrupt
+                // every later frame with no way back.
+                self.front_valid = false;
+                return error.WriteFailed;
+            };
+        }
 
         // The terminal now matches the back grid. Swapping makes it the next
         // frame's immutable comparison image without copying any cells/text.
         std.mem.swap(std.ArrayList(Cell), &self.front, &self.back);
         std.mem.swap(std.ArrayList(u8), &self.front_text, &self.back_text);
         self.front_size = self.frame_size;
+        self.front_cursor = effective_cursor;
         self.front_valid = true;
     }
 
@@ -577,6 +583,7 @@ pub const Screen = struct {
             (compare_front and self.front.items[last].continuation))) last += 1;
 
         const first_col: u16 = @intCast(first - row_start);
+        self.beginOutput();
         self.emitCup(row, first_col);
 
         var at = first;
@@ -731,6 +738,12 @@ pub const Screen = struct {
                 self.appendDec(v.b);
             },
         }
+    }
+
+    fn beginOutput(self: *Screen) void {
+        if (self.buf.items.len > 0) return;
+        if (self.synchronized_output) self.raw(begin_sync);
+        self.raw("\x1b[0m\x1b[H\x1b[?25l");
     }
 
     fn emitCup(self: *Screen, row: u16, col: u16) void {
