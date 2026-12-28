@@ -346,8 +346,10 @@ pub const Screen = struct {
         while (row < self.frame_size.rows) : (row += 1) self.emitChangedRow(row, same_size);
 
         if (self.cursor) |c| {
-            if (c.row < self.frame_size.rows and c.col < self.frame_size.cols)
-                self.print("\x1b[{d};{d}H\x1b[?25h", .{ c.row + 1, c.col + 1 });
+            if (c.row < self.frame_size.rows and c.col < self.frame_size.cols) {
+                self.emitCup(c.row, c.col);
+                self.raw("\x1b[?25h");
+            }
         }
         if (self.synchronized_output) self.raw(end_sync);
         if (self.err) |e| return e;
@@ -574,8 +576,8 @@ pub const Screen = struct {
         if (last < row_end and (self.back.items[last].continuation or
             (compare_front and self.front.items[last].continuation))) last += 1;
 
-        const first_col = first - row_start;
-        self.print("\x1b[{d};{d}H", .{ row + 1, first_col + 1 });
+        const first_col: u16 = @intCast(first - row_start);
+        self.emitCup(row, first_col);
 
         var at = first;
         while (at < last) {
@@ -626,8 +628,9 @@ pub const Screen = struct {
             const repeats = run - 1;
             // 4 covers ESC [ b plus the literal space that REP repeats.
             if (run > 4 + decimalDigits(repeats)) {
-                self.raw(" ");
-                self.print("\x1b[{d}b", .{repeats});
+                self.raw(" \x1b[");
+                self.appendDec(repeats);
+                self.raw("b");
                 return;
             }
         }
@@ -707,24 +710,59 @@ pub const Screen = struct {
         const ext: u8 = if (fg) 38 else 48;
 
         switch (value) {
-            .ansi => |n| self.print(";{d}", .{
-                if (n < 8) base + @as(u8, n) else base + 60 + (@as(u8, n) - 8),
-            }),
-            .indexed => |n| self.print(";{d};5;{d}", .{ ext, n }),
-            .rgb => |v| self.print(";{d};2;{d};{d};{d}", .{ ext, v.r, v.g, v.b }),
+            .ansi => |n| {
+                self.raw(";");
+                self.appendDec(if (n < 8) base + @as(u8, n) else base + 60 + (@as(u8, n) - 8));
+            },
+            .indexed => |n| {
+                self.raw(";");
+                self.appendDec(ext);
+                self.raw(";5;");
+                self.appendDec(n);
+            },
+            .rgb => |v| {
+                self.raw(";");
+                self.appendDec(ext);
+                self.raw(";2;");
+                self.appendDec(v.r);
+                self.raw(";");
+                self.appendDec(v.g);
+                self.raw(";");
+                self.appendDec(v.b);
+            },
         }
+    }
+
+    fn emitCup(self: *Screen, row: u16, col: u16) void {
+        if (row == 0 and col == 0) {
+            self.raw("\x1b[H");
+            return;
+        }
+        self.raw("\x1b[");
+        self.appendDec(@as(usize, row) + 1);
+        if (col != 0) {
+            self.raw(";");
+            self.appendDec(@as(usize, col) + 1);
+        }
+        self.raw("H");
+    }
+
+    fn appendDec(self: *Screen, value: usize) void {
+        var digits: [20]u8 = undefined;
+        var n = value;
+        var i: usize = digits.len;
+        while (true) {
+            i -= 1;
+            digits[i] = @intCast('0' + (n % 10));
+            n /= 10;
+            if (n == 0) break;
+        }
+        self.raw(digits[i..]);
     }
 
     fn raw(self: *Screen, bytes: []const u8) void {
         if (self.err != null) return;
         self.buf.appendSlice(self.gpa, bytes) catch {
-            self.err = error.OutOfMemory;
-        };
-    }
-
-    fn print(self: *Screen, comptime fmt: []const u8, args: anytype) void {
-        if (self.err != null) return;
-        self.buf.print(self.gpa, fmt, args) catch {
             self.err = error.OutOfMemory;
         };
     }

@@ -78,9 +78,9 @@ test "the first frame clears once and paints only populated spans" {
     const out = body(&s);
     try expect(std.mem.startsWith(u8, out, "\x1b[2J"));
     try expect(std.mem.indexOf(u8, out, "\x1b[1;3Hlabel       value") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[2;1Hsecond") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[2Hsecond") != null);
     // Empty row 3 was covered by the one-time clear, not repainted.
-    try expect(std.mem.indexOf(u8, out, "\x1b[3;") == null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[3") == null);
 }
 
 test "an identical second frame emits no cell updates" {
@@ -120,10 +120,10 @@ test "changing cursor style damages only the old and new rows" {
     try s.present();
 
     const out = body(&s);
-    try expect(std.mem.indexOf(u8, out, "\x1b[1;1H") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[2;1H") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[3;1H") == null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[4;1H") == null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[H") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[2H") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[3H") == null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[4H") == null);
     try expect(std.mem.indexOf(u8, out, "alpha") != null);
     try expect(std.mem.indexOf(u8, out, "beta") != null);
     try expect(std.mem.indexOf(u8, out, "gamma") == null);
@@ -144,8 +144,8 @@ test "shortening or removing content clears the old tail" {
     s.write("short");
     try s.present();
     const out = body(&s);
-    try expect(std.mem.indexOf(u8, out, "\x1b[1;1Hshort\x1b[K") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[2;1H\x1b[K") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[Hshort\x1b[K") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[2H\x1b[K") != null);
 }
 
 test "erasing a styled tail resets its background first" {
@@ -164,7 +164,7 @@ test "erasing a styled tail resets its background first" {
     s.writeStyled("new first", .{ .reverse = true });
     try s.present();
     const out = body(&s);
-    const row_two = std.mem.indexOf(u8, out, "\x1b[2;1H") orelse return error.TestUnexpectedResult;
+    const row_two = std.mem.indexOf(u8, out, "\x1b[2H") orelse return error.TestUnexpectedResult;
     const reset = std.mem.indexOfPos(u8, out, row_two, "\x1b[0m") orelse return error.TestUnexpectedResult;
     const erase = std.mem.indexOfPos(u8, out, row_two, "\x1b[K") orelse return error.TestUnexpectedResult;
     try expect(reset < erase);
@@ -284,7 +284,7 @@ test "writes to an off-screen row produce no cells" {
     s.write("ok");
     try s.present();
     try expect(std.mem.indexOf(u8, body(&s), "invisible") == null);
-    try expect(std.mem.indexOf(u8, body(&s), "\x1b[2;1Hok") != null);
+    try expect(std.mem.indexOf(u8, body(&s), "\x1b[2Hok") != null);
 }
 
 test "fillToEndOfLine fills a complete row with explicit styled spaces" {
