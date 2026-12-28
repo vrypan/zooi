@@ -1,4 +1,4 @@
-//! The handful of syscalls `std.posix` no longer wraps in Zig 0.16.
+//! The handful of syscalls `std.posix` no longer wraps in Zig 0.16+.
 //!
 //! `std.posix` has `read`, `poll`, `sigaction`, `tcgetattr`, `tcsetattr`, and
 //! `openatZ`, but no `write`, `close`, `open`, `pipe`, `pipe2`, or `ioctl` —
