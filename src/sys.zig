@@ -97,6 +97,10 @@ pub fn selfPipe() error{PipeFailed}![2]Fd {
 
     // Darwin has no pipe2; set both flags afterwards.
     if (!ok(posix.system.pipe(&fds))) return error.PipeFailed;
+    errdefer {
+        close(fds[0]);
+        close(fds[1]);
+    }
     const nonblock: c_int = @bitCast(@as(u32, @bitCast(posix.O{ .NONBLOCK = true })));
     for (fds) |f| {
         const fl = posix.system.fcntl(f, posix.F.GETFL, @as(c_int, 0));
