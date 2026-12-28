@@ -287,6 +287,7 @@ pub const Screen = struct {
         var clusters = unicode.text(text).graphemes().measured().iterator();
         while (clusters.next()) |span| {
             const bytes = text[span.start.value..span.end.value];
+            if (isControl(bytes)) continue;
             if (span.columns == 0) {
                 if (isAttachable(bytes)) self.appendCombining(bytes);
                 continue;
@@ -317,6 +318,15 @@ pub const Screen = struct {
         return bytes[0..end];
     }
 
+    /// C0 and C1 control codepoints are always singleton grapheme clusters
+    /// under UAX #29 and must never reach the terminal or attach to a cell.
+    fn isControl(bytes: []const u8) bool {
+        const step = unicode.utf8.step(bytes);
+        if (step.len != bytes.len) return false;
+        const cp = step.cp orelse return false;
+        return cp < 0x20 or (cp >= 0x7f and cp <= 0x9f);
+    }
+
     /// Preserve the long-standing behavior where a caller can write a base
     /// and its marks in separate calls, without ever appending controls or
     /// malformed input to an existing cell.
@@ -326,7 +336,8 @@ pub const Screen = struct {
             const step = unicode.utf8.step(bytes[pos..]);
             pos += step.len;
             const cp = step.cp orelse return false;
-            if (cp < 0x20 or cp == 0x7f or unicode.text(bytes[pos - step.len .. pos]).width() != 0)
+            if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f) or
+                unicode.text(bytes[pos - step.len .. pos]).width() != 0)
                 return false;
         }
         return bytes.len > 0;

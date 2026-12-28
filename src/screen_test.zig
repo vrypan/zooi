@@ -692,3 +692,14 @@ test "a write that lands off-screen still records its style" {
     try s.present();
     try expectEqual(Style{ .bold = true }, s.front.items[0].style);
 }
+
+test "C1 control characters are not attached to the previous cell" {
+    var s = testScreen(1, 8);
+    defer s.deinit();
+    s.begin();
+    s.write("a\u{009b}31m");
+    try s.present();
+    const cell = s.front.items[0];
+    try expectEqualStrings("a", s.front_text.items[cell.text_off..][0..cell.text_len]);
+    try expect(std.mem.indexOf(u8, body(&s), "\u{009b}") == null);
+}
