@@ -101,20 +101,6 @@ pub const Iterator = struct {
                 }
                 self.breaks = breaks;
             }
-            if (used == self.columns) {
-                // Consume an adjacent line terminator so an exact-width line
-                // remains one row; only a trailing terminator adds its final
-                // explicit empty row.
-                var following = unicode.text(self.text[self.pos..]).graphemes().measured().iterator();
-                if (following.next()) |next_span| {
-                    const next_bytes = self.text[self.pos + next_span.start.value .. self.pos + next_span.end.value];
-                    if (isMandatoryBreak(next_bytes)) {
-                        self.pos += next_span.end.value;
-                        self.final_empty = self.pos == self.text.len;
-                    }
-                }
-                return .{ .start = start, .end = end, .columns = used, .kind = .text };
-            }
         }
 
         self.pos = self.text.len;

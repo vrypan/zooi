@@ -91,3 +91,26 @@ test "measured replacement clusters occupy one column in both wrapping modes" {
         try std.testing.expect(it.next() == null);
     }
 }
+
+test "word wrapping rolls back when a word crosses the exact column width" {
+    const text = "hi world";
+    var it = try wrap.iterator(text, 4, .word);
+    try expectFragment(&it, text, "hi ", 3);
+    try expectFragment(&it, text, "worl", 4);
+    try expectFragment(&it, text, "d", 1);
+    try std.testing.expect(it.next() == null);
+
+    var fit = try wrap.iterator("a bc", 3, .word);
+    try expectFragment(&fit, "a bc", "a ", 2);
+    try expectFragment(&fit, "a bc", "bc", 2);
+    try std.testing.expect(fit.next() == null);
+}
+
+test "trailing zero-width bytes after an exact-width row do not add an empty row" {
+    for ([_]wrap.Mode{ .cell, .word }) |mode| {
+        const text = "ab\x00";
+        var it = try wrap.iterator(text, 2, mode);
+        try expectFragment(&it, text, "ab\x00", 2);
+        try std.testing.expect(it.next() == null);
+    }
+}
