@@ -295,10 +295,10 @@ test "fillToEndOfLine fills a complete row with explicit styled spaces" {
     s.fillToEndOfLine(style);
     try s.present();
 
-    for (s.front.items) |cell| {
-        try expect(std.meta.eql(style, cell.style));
+    for (s.front.items) |*cell| {
+        try expect(std.meta.eql(style, cell.styleValue()));
         try expectEqual(@as(usize, 1), cell.text_len);
-        try expectEqual(@as(u8, ' '), s.front_text.items[cell.text_off]);
+        try expectEqualStrings(" ", cell.textSlice(s.front_text.items));
     }
 }
 
@@ -313,7 +313,7 @@ test "fillToEndOfLine starts at the current column" {
 
     for (s.front.items[0..3]) |cell|
         try expect(cell.text_len == 0 and !cell.continuation);
-    for (s.front.items[3..]) |cell| try expect(std.meta.eql(style, cell.style));
+    for (s.front.items[3..]) |cell| try expect(std.meta.eql(style, cell.styleValue()));
 }
 
 test "fillToEndOfLine preserves cursor and drawing style" {
@@ -327,9 +327,9 @@ test "fillToEndOfLine preserves cursor and drawing style" {
     s.write("x");
     try s.present();
 
-    const cell = s.front.items[3];
-    try expect(std.meta.eql(draw_style, cell.style));
-    try expectEqualStrings("x", s.front_text.items[cell.text_off..][0..cell.text_len]);
+    const cell = &s.front.items[3];
+    try expect(std.meta.eql(draw_style, cell.styleValue()));
+    try expectEqualStrings("x", cell.textSlice(s.front_text.items));
 }
 
 test "fillToEndOfLine styles the last cell of a wide row" {
@@ -342,7 +342,7 @@ test "fillToEndOfLine styles the last cell of a wide row" {
     try s.present();
 
     const tail = s.front.items[319];
-    try expect(std.meta.eql(style, tail.style));
+    try expect(std.meta.eql(style, tail.styleValue()));
     try expectEqual(@as(usize, 1), tail.text_len);
 }
 
@@ -677,7 +677,7 @@ test "a combining mark still attaches when the cell has room" {
     s.begin();
     s.write("e\u{0301}");
     try s.present();
-    try expectEqualStrings("e\u{0301}", s.front_text.items[0..s.front.items[0].text_len]);
+    try expectEqualStrings("e\u{0301}", s.front.items[0].textSlice(s.front_text.items));
 }
 
 test "a write that lands off-screen still records its style" {
@@ -691,7 +691,7 @@ test "a write that lands off-screen still records its style" {
     s.move(0, 0);
     s.write("ab");
     try s.present();
-    try expectEqual(Style{ .bold = true }, s.front.items[0].style);
+    try expectEqual(Style{ .bold = true }, s.front.items[0].styleValue());
 }
 
 test "C1 control characters are not attached to the previous cell" {
@@ -700,7 +700,31 @@ test "C1 control characters are not attached to the previous cell" {
     s.begin();
     s.write("a\u{009b}31m");
     try s.present();
-    const cell = s.front.items[0];
-    try expectEqualStrings("a", s.front_text.items[cell.text_off..][0..cell.text_len]);
+    const cell = &s.front.items[0];
+    try expectEqualStrings("a", cell.textSlice(s.front_text.items));
     try expect(std.mem.indexOf(u8, body(&s), "\u{009b}") == null);
+}
+
+test "small clusters stay inline and promote to the arena when marks overflow" {
+    var s = testScreen(1, 8);
+    defer s.deinit();
+    s.begin();
+    s.write("a世");
+    try s.present();
+    try expectEqual(@as(usize, 0), s.front_text.items.len);
+
+    s.begin();
+    s.write("e");
+    s.write("\u{0301}");
+    try s.present();
+    try expectEqual(@as(usize, 0), s.front_text.items.len);
+    try expectEqualStrings("e\u{0301}", s.front.items[0].textSlice(s.front_text.items));
+
+    s.begin();
+    s.write("e");
+    s.write("\u{0301}");
+    s.write("\u{0302}");
+    try s.present();
+    try expectEqual(@as(usize, 5), s.front_text.items.len);
+    try expectEqualStrings("e\u{0301}\u{0302}", s.front.items[0].textSlice(s.front_text.items));
 }

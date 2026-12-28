@@ -34,14 +34,10 @@ pub fn inspectCell(
     if (row >= size.rows or col >= size.cols) return null;
 
     const index = @as(usize, row) * @as(usize, size.cols) + @as(usize, col);
-    const cell = value.front.items[index];
-    const text: []const u8 = if (cell.text_len == 0)
-        ""
-    else
-        value.front_text.items[cell.text_off..][0..cell.text_len];
+    const cell = &value.front.items[index];
     return .{
-        .text = text,
-        .style = cell.style,
+        .text = cell.textSlice(value.front_text.items),
+        .style = cell.styleValue(),
         .columns = cell.columns,
         .continuation = cell.continuation,
     };

@@ -53,12 +53,86 @@ pub const Style = struct {
 
 pub const Error = error{ OutOfMemory, WriteFailed };
 
+const PackedColor = packed struct(u26) {
+    tag: u2 = 0, // 0 = default, 1 = ansi, 2 = indexed, 3 = rgb
+    payload: u24 = 0,
+
+    fn pack(c: ?Color) PackedColor {
+        const value = c orelse return .{};
+        return switch (value) {
+            .ansi => |n| .{ .tag = 1, .payload = n },
+            .indexed => |n| .{ .tag = 2, .payload = n },
+            .rgb => |v| .{
+                .tag = 3,
+                .payload = (@as(u24, v.r) << 16) | (@as(u24, v.g) << 8) | @as(u24, v.b),
+            },
+        };
+    }
+
+    fn unpack(self: PackedColor) ?Color {
+        return switch (self.tag) {
+            0 => null,
+            1 => .{ .ansi = @truncate(self.payload) },
+            2 => .{ .indexed = @truncate(self.payload) },
+            3 => .{ .rgb = .{
+                .r = @truncate(self.payload >> 16),
+                .g = @truncate(self.payload >> 8),
+                .b = @truncate(self.payload),
+            } },
+        };
+    }
+};
+
+const PackedStyle = packed struct(u64) {
+    fg: PackedColor = .{},
+    bg: PackedColor = .{},
+    bold: bool = false,
+    dim: bool = false,
+    italic: bool = false,
+    underline: bool = false,
+    reverse: bool = false,
+    _pad: u7 = 0,
+
+    const default: PackedStyle = .{};
+
+    fn pack(s: Style) PackedStyle {
+        return .{
+            .fg = PackedColor.pack(s.fg),
+            .bg = PackedColor.pack(s.bg),
+            .bold = s.bold,
+            .dim = s.dim,
+            .italic = s.italic,
+            .underline = s.underline,
+            .reverse = s.reverse,
+        };
+    }
+
+    fn unpack(self: PackedStyle) Style {
+        return .{
+            .fg = self.fg.unpack(),
+            .bg = self.bg.unpack(),
+            .bold = self.bold,
+            .dim = self.dim,
+            .italic = self.italic,
+            .underline = self.underline,
+            .reverse = self.reverse,
+        };
+    }
+
+    fn eql(a: PackedStyle, b: PackedStyle) bool {
+        return @as(u64, @bitCast(a)) == @as(u64, @bitCast(b));
+    }
+};
+
+const max_inline_bytes = 4;
+
 const Cell = struct {
-    /// Slice in the grid's matching text arena. len == 0 is an untouched,
-    /// default-style blank cell.
-    text_off: usize = 0,
-    text_len: usize = 0,
-    style: Style = .{},
+    style: PackedStyle = .default,
+    /// Inline UTF-8 bytes when `text_len <= max_inline_bytes` (unused bytes
+    /// zeroed so inline cells compare directly), or a `u32` byte offset into
+    /// the grid's text arena when `text_len > max_inline_bytes`.
+    data: [max_inline_bytes]u8 = .{ 0, 0, 0, 0 },
+    text_len: u6 = 0,
     /// Display columns occupied by the head: 1 or 2. Continuations use 0.
     columns: u2 = 1,
     continuation: bool = false,
@@ -68,7 +142,33 @@ const Cell = struct {
     fn isBlank(self: Cell) bool {
         return self.text_len == 0 and !self.continuation;
     }
+
+    fn isInline(self: Cell) bool {
+        return self.text_len <= max_inline_bytes;
+    }
+
+    fn arenaOffset(self: Cell) u32 {
+        return std.mem.bytesToValue(u32, &self.data);
+    }
+
+    fn setArenaOffset(self: *Cell, off: u32) void {
+        self.data = std.mem.toBytes(off);
+    }
+
+    pub fn textSlice(self: *const Cell, arena: []const u8) []const u8 {
+        if (self.text_len == 0) return "";
+        if (self.isInline()) return self.data[0..self.text_len];
+        return arena[self.arenaOffset()..][0..self.text_len];
+    }
+
+    pub fn styleValue(self: Cell) Style {
+        return self.style.unpack();
+    }
 };
+
+comptime {
+    std.debug.assert(@sizeOf(Cell) == 16);
+}
 
 const Cursor = struct { row: u16, col: u16 };
 
@@ -118,9 +218,9 @@ pub const Screen = struct {
     /// Logical drawing cursor and style.
     row: u16 = 0,
     col: u16 = 0,
-    draw_style: Style = .{},
+    draw_style: PackedStyle = .default,
     /// Style most recently emitted while constructing the ANSI diff.
-    emitted: Style = .{},
+    emitted: PackedStyle = .default,
 
     cursor: ?Cursor = null,
     err: ?Error = null,
@@ -157,8 +257,8 @@ pub const Screen = struct {
         self.back_text.clearRetainingCapacity();
         self.row = 0;
         self.col = 0;
-        self.draw_style = .{};
-        self.emitted = .{};
+        self.draw_style = .default;
+        self.emitted = .default;
         self.cursor = null;
         self.err = null;
 
@@ -184,7 +284,8 @@ pub const Screen = struct {
     }
 
     pub fn write(self: *Screen, text: []const u8) void {
-        self.writeStyled(text, self.draw_style);
+        if (self.err != null or self.offScreen()) return;
+        self.writeClipped(text, self.draw_style);
     }
 
     pub fn writeStyled(self: *Screen, text: []const u8, style: Style) void {
@@ -192,9 +293,10 @@ pub const Screen = struct {
         // the style the application last asked for. Otherwise a call that
         // happened to land off-screen would silently leave the previous style
         // in place for the next one.
-        self.draw_style = style;
+        const packed_style = PackedStyle.pack(style);
+        self.draw_style = packed_style;
         if (self.err != null or self.offScreen()) return;
-        self.writeClipped(text, style);
+        self.writeClipped(text, packed_style);
     }
 
     pub fn clearToEndOfLine(self: *Screen) void {
@@ -210,8 +312,9 @@ pub const Screen = struct {
         const saved_row = self.row;
         const saved_col = self.col;
         const saved_style = self.draw_style;
+        const packed_style = PackedStyle.pack(style);
         while (self.col < self.frame_size.cols and self.err == null)
-            self.putGlyph(" ", 1, style);
+            self.putGlyph(" ", 1, packed_style);
         self.row = saved_row;
         self.col = saved_col;
         self.draw_style = saved_style;
@@ -283,7 +386,7 @@ pub const Screen = struct {
         return @as(usize, row) * @as(usize, self.frame_size.cols) + @as(usize, col);
     }
 
-    fn writeClipped(self: *Screen, text: []const u8, style: Style) void {
+    fn writeClipped(self: *Screen, text: []const u8, style: PackedStyle) void {
         var clusters = unicode.text(text).graphemes().measured().iterator();
         while (clusters.next()) |span| {
             const bytes = text[span.start.value..span.end.value];
@@ -343,18 +446,23 @@ pub const Screen = struct {
         return bytes.len > 0;
     }
 
-    fn putGlyph(self: *Screen, bytes: []const u8, columns: u2, style: Style) void {
+    fn putGlyph(self: *Screen, bytes: []const u8, columns: u2, style: PackedStyle) void {
         const head = self.index(self.row, self.col);
         self.clearGlyph(head);
         if (columns == 2) self.clearGlyph(head + 1);
 
-        const off = self.appendText(bytes) orelse return;
-        self.back.items[head] = .{
-            .text_off = off,
-            .text_len = bytes.len,
+        var cell: Cell = .{
             .style = style,
+            .text_len = @intCast(bytes.len),
             .columns = columns,
         };
+        if (bytes.len <= max_inline_bytes) {
+            @memcpy(cell.data[0..bytes.len], bytes);
+        } else {
+            const off = self.appendText(bytes) orelse return;
+            cell.setArenaOffset(off);
+        }
+        self.back.items[head] = cell;
         if (columns == 2) {
             self.back.items[head + 1] = .{
                 .style = style,
@@ -376,9 +484,32 @@ pub const Screen = struct {
         var cell = &self.back.items[cell_index];
         if (cell.isBlank()) return;
 
-        const old_off = cell.text_off;
-        const old_len = cell.text_len;
+        const old_len: usize = cell.text_len;
         if (old_len + bytes.len > max_cell_bytes) return;
+
+        if (old_len + bytes.len <= max_inline_bytes) {
+            @memcpy(cell.data[old_len..][0..bytes.len], bytes);
+            cell.text_len = @intCast(old_len + bytes.len);
+            return;
+        }
+
+        if (cell.isInline()) {
+            const new_off = std.math.cast(u32, self.back_text.items.len) orelse {
+                self.err = error.OutOfMemory;
+                return;
+            };
+            self.back_text.ensureUnusedCapacity(self.gpa, old_len + bytes.len) catch {
+                self.err = error.OutOfMemory;
+                return;
+            };
+            self.back_text.appendSliceAssumeCapacity(cell.data[0..old_len]);
+            self.back_text.appendSliceAssumeCapacity(bytes);
+            cell.setArenaOffset(new_off);
+            cell.text_len = @intCast(old_len + bytes.len);
+            return;
+        }
+
+        const old_off: usize = cell.arenaOffset();
         self.back_text.ensureUnusedCapacity(self.gpa, old_len + bytes.len) catch {
             self.err = error.OutOfMemory;
             return;
@@ -388,18 +519,24 @@ pub const Screen = struct {
         // bytes need appending. Revisited cells are copied to a new contiguous
         // slice before the mark is added.
         if (old_off + old_len != self.back_text.items.len) {
-            const new_off = self.back_text.items.len;
+            const new_off = std.math.cast(u32, self.back_text.items.len) orelse {
+                self.err = error.OutOfMemory;
+                return;
+            };
             const old = self.back_text.items[old_off..][0..old_len];
             self.back_text.appendSliceAssumeCapacity(old);
             cell = &self.back.items[cell_index];
-            cell.text_off = new_off;
+            cell.setArenaOffset(new_off);
         }
         self.back_text.appendSliceAssumeCapacity(bytes);
-        self.back.items[cell_index].text_len = old_len + bytes.len;
+        self.back.items[cell_index].text_len = @intCast(old_len + bytes.len);
     }
 
-    fn appendText(self: *Screen, bytes: []const u8) ?usize {
-        const off = self.back_text.items.len;
+    fn appendText(self: *Screen, bytes: []const u8) ?u32 {
+        const off = std.math.cast(u32, self.back_text.items.len) orelse {
+            self.err = error.OutOfMemory;
+            return null;
+        };
         self.back_text.appendSlice(self.gpa, bytes) catch {
             self.err = error.OutOfMemory;
             return null;
@@ -445,18 +582,18 @@ pub const Screen = struct {
             if (self.back.items[at].isBlank() and self.allBlank(at, row_end)) {
                 // Erase uses the active background color. Reset first so a
                 // deleted reversed/colored row becomes a true default blank.
-                self.emitStyle(.{});
+                self.emitStyle(.default);
                 self.raw("\x1b[K");
                 return;
             }
 
-            const cell = self.back.items[at];
+            const cell = &self.back.items[at];
             if (cell.continuation) {
                 at += 1;
                 continue;
             }
             if (cell.isBlank()) {
-                self.emitStyle(.{});
+                self.emitStyle(.default);
                 self.raw(" ");
                 at += 1;
                 continue;
@@ -471,7 +608,7 @@ pub const Screen = struct {
             }
 
             self.emitStyle(cell.style);
-            self.raw(self.back_text.items[cell.text_off..][0..cell.text_len]);
+            self.raw(cell.textSlice(self.back_text.items));
             at += cell.columns;
         }
     }
@@ -507,15 +644,16 @@ pub const Screen = struct {
         const back = self.back.items[at];
         if (!compare_front) return !back.isBlank();
         const front = self.front.items[at];
-        if (back.continuation != front.continuation or
+        if (!back.style.eql(front.style) or
+            back.text_len != front.text_len or
             back.columns != front.columns or
-            !std.meta.eql(back.style, front.style) or
-            back.text_len != front.text_len) return true;
+            back.continuation != front.continuation) return true;
         if (back.text_len == 0) return false;
+        if (back.isInline()) return !std.mem.eql(u8, &back.data, &front.data);
         return !std.mem.eql(
             u8,
-            self.back_text.items[back.text_off..][0..back.text_len],
-            self.front_text.items[front.text_off..][0..front.text_len],
+            self.back_text.items[back.arenaOffset()..][0..back.text_len],
+            self.front_text.items[front.arenaOffset()..][0..front.text_len],
         );
     }
 
@@ -527,14 +665,14 @@ pub const Screen = struct {
     fn isSpace(self: *const Screen, at: usize) bool {
         const cell = self.back.items[at];
         return !cell.continuation and cell.columns == 1 and cell.text_len == 1 and
-            self.back_text.items[cell.text_off] == ' ';
+            cell.data[0] == ' ';
     }
 
     fn spaceRun(self: *const Screen, from: usize, end: usize) usize {
         const style = self.back.items[from].style;
         var at = from;
         while (at < end and self.isSpace(at) and
-            std.meta.eql(style, self.back.items[at].style)) : (at += 1)
+            style.eql(self.back.items[at].style)) : (at += 1)
         {}
         return at - from;
     }
@@ -546,8 +684,8 @@ pub const Screen = struct {
         return digits;
     }
 
-    fn emitStyle(self: *Screen, style: Style) void {
-        if (std.meta.eql(style, self.emitted)) return;
+    fn emitStyle(self: *Screen, style: PackedStyle) void {
+        if (style.eql(self.emitted)) return;
         self.emitted = style;
 
         // SGR 0 already restores default foreground and background colors, so
@@ -558,8 +696,8 @@ pub const Screen = struct {
         if (style.italic) self.raw(";3");
         if (style.underline) self.raw(";4");
         if (style.reverse) self.raw(";7");
-        self.color(style.fg, true);
-        self.color(style.bg, false);
+        self.color(style.fg.unpack(), true);
+        self.color(style.bg.unpack(), false);
         self.raw("m");
     }
 
