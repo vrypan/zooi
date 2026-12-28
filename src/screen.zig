@@ -39,7 +39,7 @@ pub const Color = union(enum) {
 
 pub const Style = struct {
     /// Null means the terminal's default, which is not the same as any
-    /// particular color and is emitted as SGR 39 / 49.
+    /// particular color and is restored via SGR 0.
     fg: ?Color = null,
     bg: ?Color = null,
     bold: bool = false,
@@ -550,31 +550,30 @@ pub const Screen = struct {
         if (std.meta.eql(style, self.emitted)) return;
         self.emitted = style;
 
-        self.raw("\x1b[0m");
-        if (style.bold) self.raw("\x1b[1m");
-        if (style.dim) self.raw("\x1b[2m");
-        if (style.italic) self.raw("\x1b[3m");
-        if (style.underline) self.raw("\x1b[4m");
-        if (style.reverse) self.raw("\x1b[7m");
+        // SGR 0 already restores default foreground and background colors, so
+        // null colors need no explicit 39/49 parameters.
+        self.raw("\x1b[0");
+        if (style.bold) self.raw(";1");
+        if (style.dim) self.raw(";2");
+        if (style.italic) self.raw(";3");
+        if (style.underline) self.raw(";4");
+        if (style.reverse) self.raw(";7");
         self.color(style.fg, true);
         self.color(style.bg, false);
+        self.raw("m");
     }
 
     fn color(self: *Screen, c: ?Color, fg: bool) void {
+        const value = c orelse return;
         const base: u8 = if (fg) 30 else 40;
         const ext: u8 = if (fg) 38 else 48;
-        const reset: u8 = if (fg) 39 else 49;
 
-        const value = c orelse {
-            self.print("\x1b[{d}m", .{reset});
-            return;
-        };
         switch (value) {
-            .ansi => |n| self.print("\x1b[{d}m", .{
+            .ansi => |n| self.print(";{d}", .{
                 if (n < 8) base + @as(u8, n) else base + 60 + (@as(u8, n) - 8),
             }),
-            .indexed => |n| self.print("\x1b[{d};5;{d}m", .{ ext, n }),
-            .rgb => |v| self.print("\x1b[{d};2;{d};{d};{d}m", .{ ext, v.r, v.g, v.b }),
+            .indexed => |n| self.print(";{d};5;{d}", .{ ext, n }),
+            .rgb => |v| self.print(";{d};2;{d};{d};{d}", .{ ext, v.r, v.g, v.b }),
         }
     }
 

@@ -420,7 +420,7 @@ test "identical adjacent styles emit one SGR run" {
     s.writeStyled("b", .{ .bold = true });
     try s.present();
     const out = body(&s);
-    try expect(std.mem.count(u8, out, "\x1b[1m") == 1);
+    try expect(std.mem.count(u8, out, "\x1b[0;1m") == 1);
     try expect(std.mem.indexOf(u8, out, "ab") != null);
 }
 
@@ -449,7 +449,7 @@ test "long styled space runs use REP when it is enabled" {
     try s.present();
     const out = body(&s);
     try expect(std.mem.indexOf(u8, out, " \x1b[19b") != null);
-    try expect(std.mem.count(u8, out, "\x1b[7m") == 1);
+    try expect(std.mem.count(u8, out, "\x1b[0;7m") == 1);
 }
 
 test "short space runs stay literal" {
@@ -474,12 +474,13 @@ test "changed styles and all color forms are encoded" {
     s.writeStyled("e", .{});
     try s.present();
     const out = body(&s);
-    try expect(std.mem.indexOf(u8, out, "\x1b[31m") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[91m") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[38;5;200m") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[48;2;1;2;3m") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[39m") != null);
-    try expect(std.mem.indexOf(u8, out, "\x1b[49m") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[0;31ma") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[0;91mb") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[0;38;5;200mc") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[0;48;2;1;2;3md") != null);
+    try expect(std.mem.indexOf(u8, out, "\x1b[0me") != null);
+    try expect(std.mem.indexOf(u8, out, "39") == null);
+    try expect(std.mem.indexOf(u8, out, "49") == null);
 }
 
 test "showCursor positions and reveals the cursor at present time" {
