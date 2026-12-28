@@ -121,11 +121,19 @@ pub const Parser = struct {
     /// and is read as literal input, which is what a user who pressed Escape
     /// and then typed would expect.
     pub fn timeout(self: *Parser) ?Key {
-        if (self.len > 0 and self.buf[0] == esc) {
-            self.consume(1);
-            return .escape;
+        while (true) {
+            switch (scan(self.buf[0..self.len])) {
+                .drop => |n| self.consume(n),
+                .incomplete => {
+                    if (self.buf[0] == esc) {
+                        self.consume(1);
+                        return .escape;
+                    }
+                    return null;
+                },
+                .empty, .found => return null,
+            }
         }
-        return null;
     }
 
     fn consume(self: *Parser, n: usize) void {

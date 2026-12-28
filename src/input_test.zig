@@ -236,8 +236,10 @@ test "overflow resets the parser and it keeps working" {
 test "awaitingEscape looks past leading dropped bytes" {
     var p: Parser = .{};
     _ = p.feed("\x01\x1b");
-    try expect(p.next() == null);
     try expect(p.awaitingEscape());
+    try expectEqual(Key.escape, p.timeout().?);
+    try expect(!p.awaitingEscape());
+    try expect(p.next() == null);
 }
 
 test "fuzz: never panics, never loops, never invents a key from nothing" {
