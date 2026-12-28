@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .zunic = .{
-            .url = "git+https://github.com/vrypan/zunic?ref=v0.6.0#deaf0507e58a09a55b665cb268a263d143d81b3a",
-            .hash = "zunic-0.6.0-yeyUTUrSAAEkT3DVzicXLRWNsVJ7-OllC7DtB_8Fu6XE",
+            .url = "git+https://github.com/vrypan/zunic?ref=v0.6.1#a2e46bc5a26a600f7dcc82de615f17720d9172fc",
+            .hash = "zunic-0.6.1-yeyUTQkB_QAHduJ2OcogXgbXe4qG0ANO9I7ItdN-q5H7",
         },
     },
     .paths = .{
