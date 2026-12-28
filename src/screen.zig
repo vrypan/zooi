@@ -210,6 +210,10 @@ pub const Screen = struct {
     back: std.ArrayList(Cell) = .empty,
     front_text: std.ArrayList(u8) = .empty,
     back_text: std.ArrayList(u8) = .empty,
+    /// Conservative upper bound on the rightmost non-blank column of each row,
+    /// so sparse screens skip scanning untouched rows and trailing blanks.
+    front_row_end: std.ArrayList(u16) = .empty,
+    back_row_end: std.ArrayList(u16) = .empty,
     front_size: Size = .{ .rows = 0, .cols = 0 },
     front_cursor: ?Cursor = null,
     front_valid: bool = false,
@@ -236,6 +240,8 @@ pub const Screen = struct {
         self.back.deinit(self.gpa);
         self.front_text.deinit(self.gpa);
         self.back_text.deinit(self.gpa);
+        self.front_row_end.deinit(self.gpa);
+        self.back_row_end.deinit(self.gpa);
     }
 
     /// Wrap each presented frame in DEC synchronized-output mode. Enabled by
@@ -269,7 +275,18 @@ pub const Screen = struct {
             self.err = error.OutOfMemory;
             return;
         };
+        self.back_row_end.resize(self.gpa, self.frame_size.rows) catch {
+            self.err = error.OutOfMemory;
+            return;
+        };
+        if (self.buf.capacity < count) {
+            self.buf.ensureTotalCapacity(self.gpa, count) catch {
+                self.err = error.OutOfMemory;
+                return;
+            };
+        }
         @memset(self.back.items, Cell.blank);
+        @memset(self.back_row_end.items, 0);
     }
 
     /// Move the logical cursor. No terminal bytes are emitted until present.
@@ -372,6 +389,7 @@ pub const Screen = struct {
         // frame's immutable comparison image without copying any cells/text.
         std.mem.swap(std.ArrayList(Cell), &self.front, &self.back);
         std.mem.swap(std.ArrayList(u8), &self.front_text, &self.back_text);
+        std.mem.swap(std.ArrayList(u16), &self.front_row_end, &self.back_row_end);
         self.front_size = self.frame_size;
         self.front_cursor = effective_cursor;
         self.front_valid = true;
@@ -479,6 +497,8 @@ pub const Screen = struct {
             };
         }
         self.col += columns;
+        const row_end = &self.back_row_end.items[self.row];
+        if (self.col > row_end.*) row_end.* = self.col;
     }
 
     fn appendCombining(self: *Screen, bytes: []const u8) void {
@@ -566,8 +586,14 @@ pub const Screen = struct {
 
     fn emitChangedRow(self: *Screen, row: u16, compare_front: bool) void {
         if (self.err != null or self.frame_size.cols == 0) return;
+        const scan_cols: usize = if (compare_front)
+            @max(self.back_row_end.items[row], self.front_row_end.items[row])
+        else
+            self.back_row_end.items[row];
+        if (scan_cols == 0) return;
+
         const row_start = self.index(row, 0);
-        const row_end = row_start + self.frame_size.cols;
+        const row_end = row_start + scan_cols;
 
         var first = row_start;
         while (first < row_end and !self.cellChanged(first, compare_front)) : (first += 1) {}
